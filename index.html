@@ -699,6 +699,36 @@ function respondJSON(obj) {
         actionLockMap: {}
       };
 
+      // ---- 後台密碼：員工第一次輸入後存在這台裝置（localStorage），密鑰本身不在 repo 裡 ----
+      const ADMIN_KEY_STORAGE = 'puyi_admin_key';
+      const askAdminKey = () => {
+        const k = (window.prompt('請輸入後台密碼（只要輸入一次，這台裝置會記住）') || '').trim();
+        if (k) localStorage.setItem(ADMIN_KEY_STORAGE, k);
+        return k;
+      };
+      // 統一呼叫後台：POST（密碼放內容、不放網址），讀得到真實錯誤；密碼不對會清掉重問
+      const gasCall = async (params) => {
+        const url = state.gasUrl || DEFAULT_GAS_URL;
+        const payload = (typeof params.entries === 'function' && !Array.isArray(params)) ? Object.fromEntries(params) : Object.assign({}, params);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const key = localStorage.getItem(ADMIN_KEY_STORAGE) || askAdminKey();
+          if (!key) throw new Error('沒有輸入後台密碼');
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(Object.assign({}, payload, { adminKey: key }))
+          });
+          const json = await res.json();
+          if (json && json.code === 'unauthorized') {
+            localStorage.removeItem(ADMIN_KEY_STORAGE);
+            if (attempt === 0) { showToast('密碼不正確，請重新輸入'); continue; }
+            throw new Error('後台密碼不正確');
+          }
+          if (json && json.status === 'error') throw new Error(json.message || '後台回報錯誤');
+          return json;
+        }
+      };
+
       try {
         const cached = localStorage.getItem('puyi_cached_events');
         if (cached) {
@@ -1104,13 +1134,8 @@ function respondJSON(obj) {
         const refreshIcon = document.getElementById('refreshIcon');
         if (refreshIcon) refreshIcon.classList.add('animate-spin');
 
-        const targetUrl = state.gasUrl || DEFAULT_GAS_URL;
-        const separator = targetUrl.includes('?') ? '&' : '?';
-        const fetchUrl = `${targetUrl}${separator}action=fetch&_t=${Date.now()}`;
-
         try {
-          const res = await fetch(fetchUrl, { method: 'GET', mode: 'cors' });
-          const json = await res.json();
+          const json = await gasCall({ action: 'fetch' });
           let list = Array.isArray(json) ? json : (json.data || []);
           
           const seen = new Set();
@@ -1137,7 +1162,7 @@ function respondJSON(obj) {
             showToast('目前沒有搜尋到預約行程');
           }
         } catch (err) {
-          showToast('已載入本地暫存預約資料');
+          showToast('同步失敗：' + err.message + '（先顯示這台裝置的暫存資料）');
         } finally {
           if (refreshIcon) refreshIcon.classList.remove('animate-spin');
           renderUI();
@@ -1344,10 +1369,10 @@ function respondJSON(obj) {
               eventId: evt.id,
               newTitle: evt.title
             });
-            await fetch(`${url}${separator}${params.toString()}`, { method: 'GET', mode: 'no-cors' });
+            await gasCall(params);
             showToast(`已送出到 Google 日曆：${evt.people} 人`);
           } catch (e) {
-            showToast('人數同步到 Google 日曆失敗，請稍後再試');
+            showToast('人數沒有寫進 Google 日曆：' + e.message);
           }
         }, 800);
       };
@@ -1385,8 +1410,8 @@ function respondJSON(obj) {
             eventId: evt.id,
             newTitle: newTargetTitle
           });
-          await fetch(`${url}${separator}${params.toString()}`, { method: 'GET', mode: 'no-cors' });
-        } catch (e) {}
+          await gasCall(params);
+        } catch (e) { showToast('打 V 沒有寫進 Google 日曆：' + e.message + '（請重新整理確認）'); }
 
         setTimeout(() => {
           delete state.actionLockMap[id];
@@ -1598,8 +1623,8 @@ ${maskedPhone}
               calendarId: evt.calendarId || 'primary',
               eventId: evt.id
             });
-            await fetch(`${url}${separator}${params.toString()}`, { method: 'GET', mode: 'no-cors' });
-          } catch(e){}
+            await gasCall(params);
+          } catch(e){ showToast('取消沒有寫進 Google 日曆：' + e.message + '（請重新整理確認）'); }
         });
 
         document.getElementById('btnSaveTimeChange').addEventListener('click', async () => {
@@ -1641,8 +1666,8 @@ ${maskedPhone}
               newEndTime: newEnd.toISOString(),
               note: noteVal
             });
-            await fetch(`${url}${separator}${params.toString()}`, { method: 'GET', mode: 'no-cors' });
-          } catch(e){}
+            await gasCall(params);
+          } catch(e){ showToast('改時間沒有寫進 Google 日曆：' + e.message + '（請重新整理確認）'); }
         });
       });
     </script>
